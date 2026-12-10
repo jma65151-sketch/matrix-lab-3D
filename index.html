@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>三维矩阵实验室</title>
+<meta name="claude:search" content="三维线性代数互动教学工具。旋转坐标系，观察行列式、矩阵乘法、线性方程组、向量空间、特征向量、相似变换、施密特正交化、初等变换和二次型。">
+<style>
+:root{--bg:#f5f7fb;--ink:#182038;--mute:#5c6580;--card:#fff;--line:#ccd3e6;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0f1528;--ink:#e8ecfa;--mute:#9ea8c8;--card:#19213a;--line:#303b60}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0f1528;--ink:#e8ecfa;--mute:#9ea8c8;--card:#19213a;--line:#303b60}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,sans-serif}
+main{max-width:960px;margin:auto;padding:14px}
+h1{font-size:22px;margin:0 0 8px}
+button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:4px 10px;margin:2px;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.row{display:flex;flex-wrap:wrap;gap:12px;margin-top:8px}
+.row>div{flex:1 1 320px;min-width:0}
+canvas{width:100%;aspect-ratio:1;background:var(--card);border-radius:12px;touch-action:none}
+.m{display:inline-grid;grid-template-columns:repeat(var(--n,3),58px);gap:4px;margin:0 10px 8px 0;vertical-align:top}
+.m b{grid-column:1/-1}
+input[type=number]{width:100%;font:inherit;text-align:center;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px}
+input[type=range]{width:100%}
+pre{font:14px/1.7 ui-monospace,monospace;background:var(--card);border-radius:8px;padding:10px;overflow-x:auto}
+small{color:var(--mute)}
+</style>
+</head>
+<body>
+<div id="loading" style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#f5f7fb;color:#182038;font:16px system-ui,sans-serif;z-index:9998">三维矩阵实验室加载中…</div>
+<div id="err" style="display:none;position:fixed;left:12px;right:12px;bottom:12px;z-index:9999;background:#b00020;color:#fff;padding:10px 12px;border-radius:8px;font:13px/1.5 system-ui,sans-serif;white-space:pre-wrap;word-break:break-word"></div>
+<script>
+window.addEventListener('error',function(e){var d=document.getElementById('err');if(d){d.style.display='block';d.textContent='出错了：'+(e.message||e.type)+(e.filename?'\n'+e.filename+':'+e.lineno:'')}});
+window.addEventListener('unhandledrejection',function(e){var d=document.getElementById('err');if(d){d.style.display='block';d.textContent='出错了：'+((e.reason&&e.reason.message)||e.reason||'unhandledrejection')}});
+</script>
+
+<main>
+<h1>三维矩阵实验室</h1>
+<nav id="tabs"></nav>
+<div class="row">
+<div>
+  <canvas id="cv" aria-label="三维坐标图"></canvas>
+  <small>拖动画面旋转视角。红、绿、蓝依次对应第 1、2、3 个基向量或列向量。</small>
+  <label>动画进度或步骤<input type="range" id="t" min="0" max="1" step="0.01" value="1"></label>
+</div>
+<div>
+  <p id="intro"></p>
+  <div id="inputs"></div>
+  <div id="ops"></div>
+  <pre id="out" aria-live="polite"></pre>
+</div>
+</div>
+</main>
+<script>
+const $=i=>document.getElementById(i),cv=$('cv'),g=cv.getContext('2d'),C=['#e0447a','#17a077','#4c7df0'];
+const I=()=>[[1,0,0],[0,1,0],[0,0,1]];
+let A=[[2,1,0],[1,2,0],[0,0,1]],B=[[0,-1,0],[1,0,0],[0,0,1]],b=[[1],[2],[1]],tab=0,yaw=.6,pitch=.45,log='',W,u;
+const f=x=>String(+x.toFixed(2)||0),show=M=>M.map(r=>'[ '+r.map(x=>f(x).padStart(6)).join(' ')+' ]').join('\n');
+const mul=(X,Y)=>X.map(r=>Y[0].map((_,j)=>r.reduce((s,v,k)=>s+v*Y[k][j],0)));
+const ap=(M,v)=>M.map(r=>dot(r,v)),col=(M,j)=>M.map(r=>r[j]),T=M=>M[0].map((_,j)=>col(M,j));
+const dot=(a,c)=>a[0]*c[0]+a[1]*c[1]+a[2]*c[2],len=a=>Math.hypot(...a),sc=(a,k)=>a.map(x=>x*k),add=(a,c)=>a.map((x,i)=>x+c[i]),unit=a=>sc(a,1/(len(a)||1));
+const cross=(a,c)=>[a[1]*c[2]-a[2]*c[1],a[2]*c[0]-a[0]*c[2],a[0]*c[1]-a[1]*c[0]];
+const det=M=>dot(M[0],cross(M[1],M[2])),tr=M=>M[0][0]+M[1][1]+M[2][2];
+function rref(M,eps=1e-5){
+  const R=M.map(r=>r.slice()),piv=[];
+  for(let c=0,r=0;c<R[0].length&&r<R.length;c++){
+    let p=r;for(let i=r+1;i<R.length;i++)if(Math.abs(R[i][c])>Math.abs(R[p][c]))p=i;
+    if(Math.abs(R[p][c])<eps)continue;
+    [R[r],R[p]]=[R[p],R[r]];R[r]=sc(R[r],1/R[r][c]);
+    R.forEach((row,i)=>{if(i!==r){const k=row[c];R[i]=row.map((v,j)=>v-k*R[r][j])}});
+    piv.push(c);r++;
+  }
+  return{R,piv};
+}
+function nul(M,eps){const{R,piv}=rref(M,eps);return[0,1,2].filter(c=>!piv.includes(c)).map(fr=>{const v=[0,0,0];v[fr]=1;piv.forEach((p,i)=>v[p]=-R[i][fr]);return v})}
+function eig(M){
+  const t=tr(M),m=M[0][0]*M[1][1]-M[0][1]*M[1][0]+M[0][0]*M[2][2]-M[0][2]*M[2][0]+M[1][1]*M[2][2]-M[1][2]*M[2][1],d=det(M),p=x=>x*x*x-t*x*x+m*x-d;
+  let lo=-1e3,hi=1e3;for(let i=0;i<80;i++){const x=(lo+hi)/2;p(x)>0?hi=x:lo=x}
+  const r=(lo+hi)/2,q=r-t,s=m+r*q,D=q*q-4*s,L=[r];
+  if(D>-1e-4){const h=Math.sqrt(Math.max(D,0));L.push((-q+h)/2,(-q-h)/2)}
+  const out=[];L.forEach(l=>{if(!out.some(o=>Math.abs(o.l-l)<.01))out.push({l,v:nul(M.map((row,i)=>row.map((x,j)=>x-(i===j?l:0))),2e-3)})});
+  return{out,poly:`λ³ - ${f(t)}λ² + ${f(m)}λ - ${f(d)} = 0`,real:L.length};
+}
+function pr([x,y,z]){const X=x*Math.cos(yaw)-y*Math.sin(yaw),Y=x*Math.sin(yaw)+y*Math.cos(yaw);return[W/2+X*u,W/2-(z*Math.cos(pitch)-Y*Math.sin(pitch))*u]}
+function path(pts,col,w=1,fill){g.beginPath();pts.forEach(p=>g.lineTo(...pr(p)));if(fill){g.closePath();g.globalAlpha=.18;g.fillStyle=col;g.fill();g.globalAlpha=1}g.strokeStyle=col;g.lineWidth=w;g.stroke()}
+function arrow(v,col,name){path([[0,0,0],v],col,3);const[x,y]=pr(v);g.fillStyle=col;g.beginPath();g.arc(x,y,5,0,7);g.fill();g.font='bold 14px system-ui';g.fillText(name||'',x+7,y-5)}
+function box(M,col){
+  const c=[0,1,2].map(j=>T(M)[j]),o=[0,0,0];
+  [[0,1,2],[1,2,0],[2,0,1]].forEach(([i,j,k])=>[o,c[k]].forEach(s=>path([s,add(s,c[i]),add(add(s,c[i]),c[j]),add(s,c[j])],col,1,true)));
+  c.forEach((v,j)=>arrow(v,C[j],'a'+(j+1)));
+}
+function plane(c,e1,e2,col){path([[1,1],[-1,1],[-1,-1],[1,-1]].map(([s,t])=>add(c,add(sc(e1,3*s),sc(e2,3*t)))),col,1,true)}
+const lerp=(M,t)=>M.map((r,i)=>r.map((v,j)=>(i===j)*(1-t)+v*t));
+const TOPICS=[
+['行列式','A','三列张成一个平行六面体。行列式是它的有向体积。',t=>{box(lerp(A,t),'#8b6fe0');const d=det(A);return`det A = ${f(d)}\n体积 = ${f(Math.abs(d))}\n${Math.abs(d)<1e-6?'体积为 0：列向量线性相关，不可逆':d<0?'负号：空间朝向翻转':'正号：保持右手系'}`}],
+['矩阵乘法','AB','AB 表示先做 B，再做 A。进度条前半段是 B，后半段是 A。',t=>{const M=t<.5?lerp(B,t*2):mul(lerp(A,t*2-1),B);box(M,'#8b6fe0');return`AB =\n${show(mul(A,B))}\nBA =\n${show(mul(B,A))}\ndet(AB) = ${f(det(mul(A,B)))} = det A · det B`}],
+['线性方程组','Ab','每个方程是一个平面。公共交点就是 Ax = b 的解。',()=>{A.forEach((n,i)=>{const s=dot(n,n);if(s<1e-9)return;const e=unit(cross(n,Math.abs(n[0])<Math.abs(n[2])?[1,0,0]:[0,0,1]));plane(sc(n,b[i][0]/s),e,unit(cross(n,e)),C[i])});const{R,piv}=rref(A.map((r,i)=>[...r,b[i][0]])),r=piv.filter(p=>p<3).length;let s;if(piv.includes(3))s='无解';else if(r<3)s=`无穷多解，自由变量 ${3-r} 个`;else{const x=R.map(q=>q[3]);arrow(x,'#e08a00','x');s='唯一解 x = ('+x.map(f).join(', ')+')'}return`r(A) = ${r}，r(A|b) = ${piv.length}\n${s}\n\n最简增广矩阵：\n${show(R)}`}],
+['向量空间','A','列向量的全部线性组合是列空间。黄色表示零空间。',()=>{const{piv}=rref(A),cs=piv.map(j=>col(A,j));for(let j=0;j<3;j++)arrow(col(A,j),C[j],'a'+(j+1));if(piv.length===1)path([sc(unit(cs[0]),-4),sc(unit(cs[0]),4)],'#8b6fe0',5);if(piv.length===2){const e=unit(cs[0]),n=cross(cs[0],cs[1]);plane([0,0,0],e,unit(cross(n,e)),'#8b6fe0')}if(piv.length===3)box(A,'#8b6fe0');const N=nul(A);N.forEach(v=>path([sc(unit(v),-4),sc(unit(v),4)],'#e08a00',3));return`秩 = dim C(A) = ${piv.length}\ndim N(A) = ${N.length}\n秩 + 零度 = 3\n列空间的基：${cs.map(v=>'('+v.map(f)+')').join(' ')||'无'}\n零空间的基：${N.map(v=>'('+v.map(f)+')').join(' ')||'只有零向量'}`}],
+['特征向量','A','特征向量变换后仍在原直线上，只被缩放 λ 倍。',t=>{box(lerp(A,t),'#8b6fe0');const E=eig(A);E.out.forEach(e=>e.v.forEach(v=>{const n=unit(v);path([sc(n,-4),sc(n,4)],'#e08a00',2);arrow(ap(lerp(A,t),n),'#e08a00','λ='+f(e.l))}));return E.poly+'\n'+E.out.map(e=>`λ = ${f(e.l)}：${e.v.map(v=>'('+unit(v).map(f)+')').join(' ')}`).join('\n')+(E.real<3?'\n另外两个特征值是共轭复数':'')}],
+['相似变换','AB','右侧的 B 在此作为基变换矩阵 P。P⁻¹AP 是同一变换在新基下的矩阵。',t=>{if(Math.abs(det(B))<1e-6){return'P 不可逆，请修改 B'}const inv=rref(B.map((r,i)=>[...r,...I()[i]])).R.map(r=>r.slice(3)),S=mul(inv,mul(A,B));box(lerp(S,t),'#8b6fe0');for(let j=0;j<3;j++)path([[0,0,0],col(B,j)],C[j],1);return`P⁻¹AP =\n${show(S)}\n不变量：\n迹 ${f(tr(A))} = ${f(tr(S))}\n行列式 ${f(det(A))} = ${f(det(S))}\n特征多项式 ${eig(A).poly}`}],
+['施密特正交化','A','依次减去在已有方向上的投影。拖动进度条分三步完成。',t=>{const step=Math.min(3,Math.floor(t*3+.01)),Q=[],U=[];let s='';for(let j=0;j<3;j++){let v=col(A,j);arrow(v,C[j],'a'+(j+1));if(j<step){Q.forEach(q=>v=add(v,sc(q,-dot(q,v))));if(len(v)<1e-5){s+=`a${j+1} 与前面的向量相关，舍去\n`;continue}Q.push(unit(v));U.push(v);arrow(unit(v),'#e08a00','e'+Q.length);s+=`β${Q.length} = (${v.map(f)})\ne${Q.length} = (${unit(v).map(f)})\n`}}return`已完成 ${step}/3 步\n${s}${step===3&&Q.length===3?'\nA = QR，R =\n'+show(mul(Q,A)):''}`}],
+['初等变换','A','对行做交换、倍乘、倍加。观察秩与行列式怎样变化。',()=>{box(A,'#8b6fe0');return`A =\n${show(A)}\n秩 = ${rref(A).piv.length}，det = ${f(det(A))}\n${log}`}],
+['二次型','A','取 A 的对称部分 S。紫点满足 xᵀSx = 1，黄点满足 xᵀSx = -1。',()=>{const S=A.map((r,i)=>r.map((v,j)=>(v+A[j][i])/2));for(let i=1;i<24;i++)for(let k=0;k<48;k++){const a=i*Math.PI/24,c=k*Math.PI/24,d=[Math.sin(a)*Math.cos(c),Math.sin(a)*Math.sin(c),Math.cos(a)],q=dot(d,ap(S,d)),r=1/Math.sqrt(Math.abs(q));if(r<4.5){const[x,y]=pr(sc(d,r));g.fillStyle=q>0?'#8b6fe0':'#e08a00';g.fillRect(x-1.5,y-1.5,3,3)}}const E=eig(S).out,L=[];E.forEach(e=>e.v.forEach(v=>{L.push(e.l);arrow(unit(v),'#17a077')}));const p=L.filter(l=>l>1e-3).length,n=L.filter(l=>l<-1e-3).length;return`S =\n${show(S)}\n特征值：${L.map(f).join(', ')}\n正惯性指数 ${p}，负惯性指数 ${n}\n${p===3?'正定':n===3?'负定':!n?'半正定':!p?'半负定':'不定'}\n标准形：${L.map((l,i)=>f(l)+'y'+(i+1)+'²').join(' + ')}`}]
+];
+function draw(){
+  const r=devicePixelRatio||1;W=cv.clientWidth;u=W/10;cv.width=cv.height=W*r;g.setTransform(r,0,0,r,0,0);
+  const grid=getComputedStyle(document.documentElement).getPropertyValue('--line');
+  for(let n=-4;n<=4;n++){path([[n,-4,0],[n,4,0]],grid);path([[-4,n,0],[4,n,0]],grid)}
+  ['x','y','z'].forEach((s,i)=>{const v=I()[i];path([sc(v,-4),sc(v,4)],'#8890a8');g.fillStyle='#8890a8';g.fillText(s,...pr(sc(v,4.3)))});
+  $('out').textContent=TOPICS[tab][3](+$('t').value);
+}
+function matrix(name,M){
+  const d=document.createElement('div');d.className='m';d.style.setProperty('--n',M[0].length);d.innerHTML=`<b>${name}</b>`;
+  M.forEach((row,i)=>row.forEach((v,j)=>{const e=document.createElement('input');e.type='number';e.step='any';e.value=f(v);e.setAttribute('aria-label',`${name} ${i+1} 行 ${j+1} 列`);e.oninput=()=>{M[i][j]=+e.value||0;log='';draw()};d.append(e)}));
+  $('inputs').append(d);
+}
+function button(text,fn,where='ops'){const e=document.createElement('button');e.textContent=text;e.onclick=fn;$(where).append(e);return e}
+function open(i){
+  tab=i;log='';$('t').value=1;$('intro').textContent=TOPICS[i][2];$('inputs').innerHTML=$('ops').innerHTML='';
+  [...$('tabs').children].forEach((e,k)=>e.setAttribute('aria-pressed',k===i));
+  const need=TOPICS[i][1];matrix('A',A);if(need.includes('B'))matrix('B',B);if(need.includes('b'))matrix('b',b);
+  const preset=(name,M)=>button(name,()=>{A=M.map(r=>r.slice());open(tab)});
+  preset('对称',[[2,1,0],[1,2,0],[0,0,1]]);preset('旋转',[[0,-1,0],[1,0,0],[0,0,1]]);preset('剪切',[[1,1,0],[0,1,0],[0,0,1]]);preset('降秩',[[1,0,1],[0,1,1],[1,1,2]]);preset('不定',[[1,0,0],[0,1,0],[0,0,-1]]);
+  if(i===7){
+    const op=(name,fn)=>button(name,()=>{const before=det(A);fn();log=`刚才：${name}\ndet 从 ${f(before)} 变为 ${f(det(A))}`;$('inputs').innerHTML='';matrix('A',A);draw()});
+    $('ops').append(document.createElement('br'));
+    op('交换 r1、r2',()=>[A[0],A[1]]=[A[1],A[0]]);op('r1 × 2',()=>A[0]=sc(A[0],2));
+    op('r2 − r1',()=>A[1]=add(A[1],sc(A[0],-1)));op('r3 − r1',()=>A[2]=add(A[2],sc(A[0],-1)));
+    op('化为行最简形',()=>A=rref(A).R);
+  }
+  draw();
+}
+TOPICS.forEach((x,i)=>button(x[0],()=>open(i),'tabs'));
+let last;
+cv.onpointerdown=e=>{last=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{if(!last)return;yaw+=(e.clientX-last[0])*.01;pitch=Math.max(-1.5,Math.min(1.5,pitch+(e.clientY-last[1])*.01));last=[e.clientX,e.clientY];draw()};
+cv.onpointerup=cv.onpointercancel=()=>last=null;
+$('t').oninput=draw;addEventListener('resize',draw);
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change',draw);
+new MutationObserver(draw).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+open(0);
+</script>
+<script>var _l=document.getElementById('loading');if(_l)_l.remove();</script>
+</body>
+</html>
